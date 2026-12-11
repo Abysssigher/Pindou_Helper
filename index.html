@@ -75,6 +75,20 @@ button:focus-visible,.drop:focus-visible,.series label:focus-within{outline:2px 
 .item .x{border:none;background:none;color:var(--muted);padding:0 4px;font-size:15px;line-height:1}
 .item .x:hover{color:var(--ink)}
 .excluded{display:flex;flex-wrap:wrap;gap:4px}
+.item{grid-template-columns:22px 1fr auto auto auto}
+.item .sub{font-family:var(--mono);font-size:11px;color:var(--muted);font-weight:400;margin-left:4px}
+.item .swap{font-size:12px;padding:1px 7px}
+.picker{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.pickhead{display:flex;justify-content:space-between;align-items:center}
+.pickhead b{font-family:var(--mono)}
+#pickSearch{font:inherit;font-family:var(--mono);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.pickgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px;max-height:46vh;overflow:auto;padding:2px}
+.pickgrid button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 2px;font-family:var(--mono);font-size:11px;border-radius:6px}
+.pickgrid button i{width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);display:block}
+.pickgrid button.cur{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.repl{display:flex;flex-direction:column;gap:4px}
+.repl button{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:12px;padding:3px 8px;justify-content:space-between}
+.repl i{width:12px;height:12px;border-radius:50%;display:inline-block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);vertical-align:-1px}
 .excluded button{font-family:var(--mono);font-size:11px;padding:1px 6px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
 .seg button{border:none;border-radius:0;padding:4px 12px;background:transparent}
@@ -139,7 +153,17 @@ button:focus-visible,.drop:focus-visible,.series label:focus-within{outline:2px 
     <h2>用豆清单</h2>
     <div class="total" id="total"></div>
     <div class="list" id="list"></div>
-    <p class="note">点一个色号，板上只高亮这种颜色，方便一种一种拼。再点一下取消。</p>
+    <div class="picker" id="picker" hidden>
+      <div class="pickhead"><span>把 <b id="pickFrom"></b> 换成</span><button id="pickCancel">取消</button></div>
+      <input type="search" id="pickSearch" placeholder="输入色号，比如 F24" autocomplete="off">
+      <p class="note">按和原色的接近程度排序，越靠前越接近。</p>
+      <div class="pickgrid" id="pickGrid"></div>
+    </div>
+    <div class="sec" id="replWrap" hidden>
+      <div class="row"><span class="lab">已替换</span><button id="replClear">全部恢复</button></div>
+      <div class="repl" id="repl"></div>
+    </div>
+    <p class="note">点一个色号，板上只高亮这种颜色，方便一种一种拼。点 <b>换</b> 可以手动换成色卡里的任意颜色。</p>
   </aside>
 </div>
 <script>
@@ -169,11 +193,12 @@ function de2000(a,b){
   return Math.sqrt((dL/SL)**2+(dC/SC)**2+(dH/SH)**2+RT*(dC/SC)*(dH/SH));
 }
 const P=PALETTE.map(([code,hex])=>{const rgb=hex2rgb(hex);return{code,hex,rgb,lab:rgb2lab(...rgb),series:code.replace(/\d+/,'')}});
+const BY=Object.fromEntries(P.map(p=>[p.code,p]));
 const SERIES=[...new Set(P.map(p=>p.series))].sort();
 
 // ---- state ----
 const $=id=>document.getElementById(id);
-const st={img:null,name:'',seriesOff:new Set(),excluded:new Set(),bg:null,grid:null,cols:0,rows:0,sel:null,counts:[]};
+const st={img:null,name:'',seriesOff:new Set(),excluded:new Set(),replace:new Map(),bg:null,grid:null,cols:0,rows:0,sel:null,counts:[]};
 
 // original sample: a small mushroom of my own design
 function sampleImage(){
@@ -278,7 +303,8 @@ function quantize(){
     const re=new Map();
     grid.forEach(g=>{if(g&&g.p===victim){let np=re.get(g.key);if(!np){np=nearest(labs.get(g.key),remain);re.set(g.key,np)}g.p=np}});
   }
-  st.grid=grid.map(g=>g&&g.p);st.cols=W;st.rows=H;
+  st.raw=new Set(grid.filter(Boolean).map(g=>g.p.code));
+  st.grid=grid.map(g=>g&&(st.replace.has(g.p.code)?BY[st.replace.get(g.p.code)]:g.p));st.cols=W;st.rows=H;
   finish();
 }
 function finish(){
@@ -356,12 +382,45 @@ function renderList(){
   const L=$('list');L.innerHTML='';
   st.counts.forEach(([p,n])=>{
     const d=document.createElement('div');d.className='item'+(st.sel===p?' on':'');
-    d.innerHTML=`<span class="sw" style="background:${p.hex}"></span><span class="code">${p.code}</span><span class="n">${n}</span><button class="x" title="排除这个色号" aria-label="排除 ${p.code}">×</button>`;
-    d.onclick=e=>{if(e.target.classList.contains('x'))return;st.sel=st.sel===p?null:p;renderList();render()};
+    d.innerHTML=`<span class="sw" style="background:${p.hex}"></span><span class="code">${p.code}${origOf(p.code)}</span><span class="n">${n}</span><button class="swap" title="换成别的色号">换</button><button class="x" title="排除这个色号" aria-label="排除 ${p.code}">×</button>`;
+    d.onclick=e=>{if(e.target.tagName==='BUTTON')return;st.sel=st.sel===p?null:p;renderList();render()};
     d.querySelector('.x').onclick=()=>{st.excluded.add(p.code);renderExcluded();quantize()};
+    d.querySelector('.swap').onclick=()=>openPicker(p);
     L.append(d);
   });
 }
+// ---- manual replacement ----
+function origOf(code){const src=[...st.replace].filter(([k,v])=>v===code).map(([k])=>k);return src.length?`<span class="sub">原 ${src.join('、')}</span>`:''}
+let pickFor=null;
+function openPicker(p){
+  pickFor=p;$('pickFrom').textContent=p.code;$('pickSearch').value='';$('picker').hidden=false;$('list').hidden=true;
+  drawPicker();$('pickSearch').focus({preventScroll:true});$('picker').scrollIntoView({block:'nearest'});
+}
+function closePicker(){pickFor=null;$('picker').hidden=true;$('list').hidden=false}
+function drawPicker(){
+  const q=$('pickSearch').value.trim().toUpperCase(),G=$('pickGrid');G.innerHTML='';
+  P.filter(c=>!q||c.code.startsWith(q)).map(c=>[c,de2000(pickFor.lab,c.lab)]).sort((a,b)=>a[1]-b[1]).forEach(([c,dd])=>{
+    const bt=document.createElement('button');bt.className=c===pickFor?'cur':'';bt.title=`${c.code} ${c.hex} · 色差 ${dd.toFixed(1)}`;
+    bt.innerHTML=`<i style="background:${c.hex}"></i>${c.code}`;bt.onclick=()=>applyReplace(pickFor.code,c.code);G.append(bt)});
+}
+function applyReplace(from,to){
+  // anything currently shown as `from` moves to `to`, including colours that were already replaced into `from`
+  for(const [k,v] of [...st.replace]) if(v===from) st.replace.set(k,to);
+  if(!st.replace.has(from)&&st.raw&&st.raw.has(from)) st.replace.set(from,to);
+  for(const [k,v] of [...st.replace]) if(k===v) st.replace.delete(k);
+  if(st.sel&&st.sel.code===from)st.sel=BY[to];
+  closePicker();renderRepl();quantize();
+}
+function renderRepl(){
+  const R=$('repl');R.innerHTML='';$('replWrap').hidden=!st.replace.size;
+  st.replace.forEach((to,from)=>{const b=document.createElement('button');b.title='恢复 '+from;
+    b.innerHTML=`<span><i style="background:${BY[from].hex}"></i> ${from} → <i style="background:${BY[to].hex}"></i> ${to}</span><span>↺</span>`;
+    b.onclick=()=>{st.replace.delete(from);renderRepl();quantize()};R.append(b)});
+}
+$('pickSearch').addEventListener('input',drawPicker);
+$('pickSearch').addEventListener('keydown',e=>{if(e.key==='Escape')closePicker();if(e.key==='Enter'){const f=$('pickGrid').querySelector('button');if(f)f.click()}});
+$('pickCancel').onclick=closePicker;
+$('replClear').onclick=()=>{st.replace.clear();renderRepl();quantize()};
 function renderExcluded(){
   const E=$('excluded');E.innerHTML='';
   if(!st.excluded.size)return;
