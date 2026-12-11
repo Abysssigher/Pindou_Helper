@@ -41,6 +41,7 @@ header p{margin:0;color:var(--muted);max-width:62ch}
 .orig small{color:var(--muted);font-size:12px}
 .row{display:flex;align-items:center;gap:8px;justify-content:space-between}
 .row input[type=number]{width:72px}
+#gridStep{padding:1px 4px}
 input[type=number],select{font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
 input[type=range]{width:100%;accent-color:var(--accent)}
 label.chk{display:flex;align-items:center;gap:6px;cursor:pointer}
@@ -139,9 +140,9 @@ button:focus-visible,.drop:focus-visible,.series label:focus-within{outline:2px 
     <div class="stagebar">
       <span class="dims" id="dims"></span>
       <div class="row" style="gap:14px;flex-wrap:wrap">
-        <div class="seg" role="group" aria-label="效果"><button id="modeBead" class="on" aria-pressed="true">拼豆</button><button id="modeIron" aria-pressed="false">熨烫后</button></div>
+        <div class="seg" role="group" aria-label="效果"><button id="modeBead" class="on" aria-pressed="true">拼豆</button><button id="modeIron" aria-pressed="false">熨烫后</button><button id="modePattern" aria-pressed="false">图纸</button></div>
         <label class="chk"><input type="checkbox" id="showCodes">豆上显示色号</label>
-        <label class="chk"><input type="checkbox" id="showGrid" checked>每 10 格画线</label>
+        <label class="chk"><input type="checkbox" id="showGrid" checked>每 <select id="gridStep"><option value="5">5</option><option value="10" selected>10</option></select> 格画线</label>
         <label class="chk">缩放 <input type="range" id="zoom" min="6" max="40" value="22" style="width:110px"></label>
       </div>
     </div>
@@ -264,12 +265,13 @@ document.addEventListener('drop',e=>readFile(e.dataTransfer.files[0]));
 document.addEventListener('paste',e=>{for(const it of e.clipboardData.items)if(it.type.startsWith('image/')){readFile(it.getAsFile());break}});
 ['cols','maxColors','bgTol'].forEach(id=>$(id).addEventListener('input',quantize));
 ['pixelMode','bgOn'].forEach(id=>$(id).addEventListener('change',quantize));
-['showCodes','showGrid'].forEach(id=>$(id).addEventListener('change',render));
+['showCodes','showGrid','gridStep'].forEach(id=>$(id).addEventListener('change',render));
 $('zoom').addEventListener('input',render);
 st.mode='bead';
-function setMode(m){st.mode=m;$('modeBead').classList.toggle('on',m==='bead');$('modeIron').classList.toggle('on',m==='iron');
-  $('modeBead').setAttribute('aria-pressed',m==='bead');$('modeIron').setAttribute('aria-pressed',m==='iron');render()}
-$('modeBead').onclick=()=>setMode('bead');$('modeIron').onclick=()=>setMode('iron');
+const MODES={bead:'modeBead',iron:'modeIron',pattern:'modePattern'};
+function setMode(m){st.mode=m;for(const [k,id] of Object.entries(MODES)){$(id).classList.toggle('on',k===m);$(id).setAttribute('aria-pressed',k===m)}
+  if(m==='pattern'){$('gridStep').value='5';$('showGrid').checked=true}render()}
+for(const [k,id] of Object.entries(MODES))$(id).onclick=()=>setMode(k);
 
 // ---- quantize ----
 function quantize(){
@@ -328,13 +330,16 @@ function render(){
   const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);
   const css=getComputedStyle(document.documentElement),board=css.getPropertyValue('--board').trim(),peg=css.getPropertyValue('--peg').trim(),gl=css.getPropertyValue('--gridline').trim(),muted=css.getPropertyValue('--muted').trim();
   x.fillStyle=board;x.fillRect(0,0,cw,ch);
-  const showCodes=$('showCodes').checked&&s>=16;
+  const pat=st.mode==='pattern',step=+$('gridStep').value||10;
+  const showCodes=$('showCodes').checked&&s>=(pat?14:16);
+  if(pat){x.fillStyle=css.getPropertyValue('--panel').trim();x.fillRect(pad,pad,W*s,H*s)}
   for(let r=0;r<H;r++)for(let c=0;c<W;c++){
     const p=st.grid[r*W+c],cx=pad+c*s+s/2,cy=pad+r*s+s/2;
     if(!p){if(st.mode==='bead'){x.fillStyle=peg;x.beginPath();x.arc(cx,cy,Math.max(1,s*0.12),0,7);x.fill()}continue}
     const dim=st.sel&&st.sel!==p;
     x.globalAlpha=dim?0.12:1;
-    if(st.mode==='iron'){
+    if(pat){x.fillStyle=p.hex;x.fillRect(pad+c*s,pad+r*s,s,s)}
+    else if(st.mode==='iron'){
       // ironed: square, no hole; beads melt into neighbours, so only a hairline seam remains
       const g=Math.max(0.5,s*0.035),X=pad+c*s+g/2,Y=pad+r*s+g/2,S=s-g,rad=s*0.14;
       x.fillStyle=p.hex;x.beginPath();x.roundRect?x.roundRect(X,Y,S,S,rad):x.rect(X,Y,S,S);x.fill();
@@ -343,7 +348,7 @@ function render(){
     }else{
     x.fillStyle=p.hex;x.beginPath();x.arc(cx,cy,s*0.47,0,7);x.fill();
     }
-    if(st.mode==='bead'&&s>=9){
+    if(!pat&&st.mode==='bead'&&s>=9){
       x.fillStyle='rgba(0,0,0,.14)';x.beginPath();x.arc(cx,cy,s*0.47,0,7);x.arc(cx,cy,s*0.40,0,7,true);x.fill();
       x.fillStyle='rgba(255,255,255,.28)';x.beginPath();x.arc(cx-s*.13,cy-s*.15,s*.11,0,7);x.fill();
       if(!showCodes){x.fillStyle=board;x.beginPath();x.arc(cx,cy,s*0.15,0,7);x.fill()}
@@ -352,13 +357,22 @@ function render(){
       x.font=`600 ${Math.round(s*0.3)}px "JetBrains Mono",monospace`;x.textAlign='center';x.textBaseline='middle';x.fillText(p.code,cx,cy+0.5)}
     x.globalAlpha=1;
   }
-  if($('showGrid').checked){
-    x.strokeStyle=gl;x.lineWidth=1;x.beginPath();
-    for(let c=0;c<=W;c+=10){const X=Math.round(pad+c*s)+.5;x.moveTo(X,pad);x.lineTo(X,pad+H*s)}
-    for(let r=0;r<=H;r+=10){const Y=Math.round(pad+r*s)+.5;x.moveTo(pad,Y);x.lineTo(pad+W*s,Y)}
+  if(pat){
+    // pattern sheet: hairline around every cell
+    x.strokeStyle='rgba(128,128,128,.45)';x.lineWidth=0.5;x.beginPath();
+    for(let c=0;c<=W;c++){const X=pad+c*s;x.moveTo(X,pad);x.lineTo(X,pad+H*s)}
+    for(let r=0;r<=H;r++){const Y=pad+r*s;x.moveTo(pad,Y);x.lineTo(pad+W*s,Y)}
     x.stroke();
-    if(s>=10){x.fillStyle=muted;x.font=`${Math.max(9,Math.round(pad*0.55))}px "JetBrains Mono",monospace`;x.textAlign='center';x.textBaseline='middle';
-      for(let c=10;c<=W;c+=10)x.fillText(c,pad+c*s,pad/2);for(let r=10;r<=H;r+=10)x.fillText(r,pad/2,pad+r*s)}
+  }
+  if($('showGrid').checked){
+    const ink=css.getPropertyValue('--ink').trim();
+    x.strokeStyle=pat?ink:gl;x.lineWidth=pat?1.5:1;x.beginPath();
+    for(let c=0;c<=W;c+=step){const X=Math.round(pad+c*s)+.5;x.moveTo(X,pad);x.lineTo(X,pad+H*s)}
+    for(let r=0;r<=H;r+=step){const Y=Math.round(pad+r*s)+.5;x.moveTo(pad,Y);x.lineTo(pad+W*s,Y)}
+    if(pat){x.rect(pad,pad,W*s,H*s)}
+    x.stroke();
+    if(s>=8){x.fillStyle=muted;x.font=`${Math.max(9,Math.round(pad*0.55))}px "JetBrains Mono",monospace`;x.textAlign='center';x.textBaseline='middle';
+      for(let c=step;c<=W;c+=step)x.fillText(c,pad+c*s,pad/2);for(let r=step;r<=H;r+=step)x.fillText(r,pad/2,pad+r*s)}
   }
   const total=st.counts.reduce((a,b)=>a+b[1],0);
   $('dims').innerHTML=`<b>${W}</b> × <b>${H}</b> 颗 · 共 <b>${total}</b> 颗 · <b>${st.counts.length}</b> 种颜色`;
